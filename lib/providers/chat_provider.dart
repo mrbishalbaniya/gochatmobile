@@ -2,16 +2,19 @@ import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/models.dart';
+import '../notifications/notification_service.dart';
 import '../services/api_client.dart';
 import '../services/chat_socket.dart';
 
 class ChatProvider extends ChangeNotifier {
-  ChatProvider(this.api, this.socket) {
+  ChatProvider(this.api, this.socket, {this.notifications, this.meIdGetter}) {
     socket.addHandler(_onEvent);
   }
 
   final ApiClient api;
   final ChatSocket socket;
+  final NotificationService? notifications;
+  final String? Function()? meIdGetter;
   final _uuid = const Uuid();
 
   List<ConversationView> conversations = [];
@@ -203,6 +206,22 @@ class ChatProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  String _titleFor(String conversationId) {
+    for (final c in conversations) {
+      if (c.conversation.id == conversationId) {
+        return c.displayTitle(meIdGetter?.call());
+      }
+    }
+    return 'Pulse';
+  }
+
+  Future<void> replyFromNotification(String conversationId, String text) async {
+    final me = meIdGetter?.call();
+    if (me == null || text.trim().isEmpty) return;
+    await api.sendMessage(conversationId, body: text.trim());
+    await loadConversations();
+  }
+
   void _onEvent(Map<String, dynamic> event) {
     final type = (event['type'] as String?) ?? '';
     final convId = event['conversationId'] as String?;
@@ -219,8 +238,20 @@ class ChatProvider extends ChangeNotifier {
       }
       if (raw != null) {
         final view = MessageView.fromJson(raw);
-        if (activeId != null && view.message.conversationId == activeId) {
+        final cid = view.message.conversationId;
+        if (activeId != null && cid == activeId) {
           _upsertMessage(view);
+        } else {
+          final me = meIdGetter?.call();
+          if (me != null && view.message.senderId != me && notifications != null) {
+            final title = _titleFor(cid);
+            notifications!.showMessage(
+              conversationId: cid,
+              title: title,
+              body: view.message.body.isEmpty ? 'New message' : view.message.body,
+              id: cid.hashCode & 0x7fffffff,
+            );
+          }
         }
         loadConversations();
       }

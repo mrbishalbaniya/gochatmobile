@@ -43,5 +43,10 @@ Optional repo variables: `API_BASE_URL`, `WS_URL`.
 - Create group  
 - Real-time messages via WebSocket  
 - Typing indicators, presence, read receipts  
+- **Android notifications** with **inline Reply**  
+- **Voice & video calls** (WebRTC)  
+- **Screen share** during video calls  
 - Mute / archive / clear history  
 - Settings + logout  
+
+> Note: Notifications work while the app process is alive (foreground/background with open WS). Full killed-state push needs FCM on the backend (not shipped yet — web uses VAPID only).

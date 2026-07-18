@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import 'providers/auth_provider.dart';
 import 'screens/auth_screen.dart';
+import 'screens/call_screen.dart';
 import 'screens/inbox_screen.dart';
 import 'theme/pulse_theme.dart';
 
@@ -15,6 +16,14 @@ class PulseApp extends StatelessWidget {
       title: 'Pulse Chat',
       debugShowCheckedModeBanner: false,
       theme: PulseTheme.dark(),
+      builder: (context, child) {
+        return Stack(
+          children: [
+            child ?? const SizedBox.shrink(),
+            const CallOverlay(),
+          ],
+        );
+      },
       home: const _Root(),
     );
   }

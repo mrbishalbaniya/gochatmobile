@@ -2,15 +2,17 @@ import 'package:flutter/foundation.dart';
 
 import '../models/models.dart';
 import '../services/api_client.dart';
+import '../services/call_socket.dart';
 import '../services/chat_socket.dart';
 import '../services/token_store.dart';
 
 class AuthProvider extends ChangeNotifier {
-  AuthProvider(this.api, this.tokens, this.socket);
+  AuthProvider(this.api, this.tokens, this.socket, this.callSocket);
 
   final ApiClient api;
   final TokenStore tokens;
   final ChatSocket socket;
+  final CallSocket callSocket;
 
   User? user;
   bool loading = true;
@@ -25,7 +27,7 @@ class AuthProvider extends ChangeNotifier {
         user = null;
       } else {
         user = await api.me();
-        await socket.connect();
+        await Future.wait([socket.connect(), callSocket.connect()]);
         unawaitedPresence();
       }
     } catch (_) {
@@ -47,7 +49,7 @@ class AuthProvider extends ChangeNotifier {
     try {
       final auth = await api.login(email.trim(), password);
       user = auth.user;
-      await socket.connect();
+      await Future.wait([socket.connect(), callSocket.connect()]);
       unawaitedPresence();
       notifyListeners();
     } catch (e) {
@@ -73,7 +75,7 @@ class AuthProvider extends ChangeNotifier {
         password: password,
       );
       user = auth.user;
-      await socket.connect();
+      await Future.wait([socket.connect(), callSocket.connect()]);
       unawaitedPresence();
       notifyListeners();
     } catch (e) {
@@ -84,7 +86,10 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> logout() async {
-    await socket.disconnect(reconnect: false);
+    await Future.wait([
+      socket.disconnect(reconnect: false),
+      callSocket.disconnect(reconnect: false),
+    ]);
     await api.logout();
     user = null;
     notifyListeners();

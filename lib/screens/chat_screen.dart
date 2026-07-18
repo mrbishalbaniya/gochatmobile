@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../models/models.dart';
 import '../providers/auth_provider.dart';
+import '../providers/call_provider.dart';
 import '../providers/chat_provider.dart';
 import '../theme/pulse_theme.dart';
 import '../widgets/common.dart';
@@ -78,6 +79,52 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  Future<void> _startCall(BuildContext context, {required bool video}) async {
+    final me = context.read<AuthProvider>().user!;
+    final chat = context.read<ChatProvider>();
+    ConversationView? conv;
+    for (final c in chat.conversations) {
+      if (c.conversation.id == widget.conversationId) {
+        conv = c;
+        break;
+      }
+    }
+    final peers = <String>[];
+    if (conv != null) {
+      for (final p in conv.peers) {
+        peers.add(p.id);
+      }
+      for (final m in conv.members) {
+        if (m.userId != me.id && !peers.contains(m.userId)) peers.add(m.userId);
+      }
+    }
+    if (peers.isEmpty) {
+      try {
+        final api = context.read<ChatProvider>().api;
+        final detail = await api.getConversation(widget.conversationId);
+        if (!context.mounted) return;
+        for (final m in detail.members) {
+          if (m.userId != me.id) peers.add(m.userId);
+        }
+        for (final p in detail.peers) {
+          if (!peers.contains(p.id)) peers.add(p.id);
+        }
+      } catch (_) {}
+    }
+    if (!context.mounted) return;
+    if (peers.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No participants to call')),
+      );
+      return;
+    }
+    await context.read<CallProvider>().startCall(
+          callType: video ? 'video' : 'audio',
+          participantIds: peers,
+          conversationId: widget.conversationId,
+        );
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
@@ -126,6 +173,16 @@ class _ChatScreenState extends State<ChatScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Voice call',
+            icon: const Icon(Icons.call),
+            onPressed: () => _startCall(context, video: false),
+          ),
+          IconButton(
+            tooltip: 'Video call',
+            icon: const Icon(Icons.videocam),
+            onPressed: () => _startCall(context, video: true),
+          ),
           PopupMenuButton<String>(
             onSelected: (v) async {
               final c = context.read<ChatProvider>();
