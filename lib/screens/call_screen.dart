@@ -182,6 +182,12 @@ class CallScreen extends StatelessWidget {
                           label: call.muted ? 'Unmute' : 'Mute',
                           onTap: () => context.read<CallProvider>().toggleMute(),
                         ),
+                        _Control(
+                          icon: call.speakerOn ? Icons.volume_up : Icons.volume_off,
+                          label: 'Speaker',
+                          active: call.speakerOn,
+                          onTap: () => context.read<CallProvider>().toggleSpeaker(),
+                        ),
                         if (video)
                           _Control(
                             icon: call.cameraOn ? Icons.videocam : Icons.videocam_off,

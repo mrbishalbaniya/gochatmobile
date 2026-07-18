@@ -1,6 +1,7 @@
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../services/call_api.dart';
+import 'call_audio.dart';
 
 typedef SignalSender = void Function(Map<String, dynamic> msg);
 
@@ -20,6 +21,7 @@ class PeerSession {
   final _iceBuf = <RTCIceCandidate>[];
   int _session = 0;
   bool _hasRemoteDescription = false;
+  bool _wantVideo = false;
 
   void Function(MediaStream stream)? onLocalStream;
   void Function(MediaStream stream)? onRemoteStream;
@@ -27,9 +29,11 @@ class PeerSession {
   bool get isLive => _pc != null && _pc!.signalingState != RTCSignalingState.RTCSignalingStateClosed;
 
   Future<RTCPeerConnection> ensurePc({required bool video}) async {
+    _wantVideo = video;
     if (isLive) return _pc!;
     _pc = null;
     final session = _session;
+    await CallAudio.ensureConfigured(video: video);
     final ice = await callApi.iceServers();
     if (session != _session) throw Exception('call ended');
 
@@ -38,14 +42,29 @@ class PeerSession {
       'sdpSemantics': 'unified-plan',
     });
 
-    pc.onTrack = (event) {
-      if (event.streams.isNotEmpty) {
-        remoteStream = event.streams.first;
-        onRemoteStream?.call(remoteStream!);
-      }
+    pc.onTrack = (event) async {
+      try {
+        if (event.streams.isNotEmpty) {
+          remoteStream = event.streams.first;
+        } else {
+          remoteStream ??= await createLocalMediaStream('remote');
+          await remoteStream!.addTrack(event.track);
+        }
+        final stream = remoteStream;
+        if (stream != null) {
+          await CallAudio.applyRemoteStream(stream);
+          onRemoteStream?.call(stream);
+        }
+      } catch (_) {}
     };
 
     pc.onConnectionState = (state) {
+      if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+        CallAudio.ensureConfigured(video: _wantVideo);
+        if (remoteStream != null) {
+          CallAudio.applyRemoteStream(remoteStream!);
+        }
+      }
       if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
           state == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
         if (_pc == pc) _pc = null;
@@ -78,12 +97,9 @@ class PeerSession {
 
   Future<MediaStream> getLocal({required bool video}) async {
     if (localStream != null) return localStream!;
+    await CallAudio.ensureConfigured(video: video);
     final stream = await navigator.mediaDevices.getUserMedia({
-      'audio': {
-        'echoCancellation': true,
-        'noiseSuppression': true,
-        'autoGainControl': true,
-      },
+      'audio': true,
       'video': video
           ? {
               'facingMode': 'user',
@@ -92,8 +108,12 @@ class PeerSession {
             }
           : false,
     });
+    for (final track in stream.getAudioTracks()) {
+      track.enabled = true;
+    }
     localStream = stream;
     onLocalStream?.call(stream);
+    await CallAudio.setSpeaker(true);
     return stream;
   }
 
@@ -254,5 +274,6 @@ class PeerSession {
       _screenStream = null;
       remoteStream = null;
     }
+    await CallAudio.reset();
   }
 }

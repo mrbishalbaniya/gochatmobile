@@ -8,6 +8,7 @@ import '../models/call_models.dart';
 import '../notifications/notification_service.dart';
 import '../services/call_api.dart';
 import '../services/call_socket.dart';
+import '../webrtc/call_audio.dart';
 import '../webrtc/peer_session.dart';
 
 class CallProvider extends ChangeNotifier {
@@ -28,6 +29,7 @@ class CallProvider extends ChangeNotifier {
     };
     peer.onRemoteStream = (s) {
       remoteRenderer.srcObject = s;
+      CallAudio.applyRemoteStream(s);
       notifyListeners();
     };
   }
@@ -90,6 +92,8 @@ class CallProvider extends ChangeNotifier {
       return;
     }
     await initRenderers();
+    await CallAudio.ensureConfigured(video: callType == 'video');
+    speakerOn = true;
     try {
       final view = await callApi.start(
         callType: callType,
@@ -128,6 +132,8 @@ class CallProvider extends ChangeNotifier {
       return;
     }
     await initRenderers();
+    await CallAudio.ensureConfigured(video: c.call.callType == 'video');
+    speakerOn = true;
     try {
       phase = CallPhase.connecting;
       notifyListeners();
@@ -180,6 +186,12 @@ class CallProvider extends ChangeNotifier {
       callApi.media(id, muted: muted).then((_) {}, onError: (_) {});
       callSocket.send({'type': muted ? 'mute' : 'unmute', 'callId': id});
     }
+    notifyListeners();
+  }
+
+  Future<void> toggleSpeaker() async {
+    speakerOn = !speakerOn;
+    await CallAudio.setSpeaker(speakerOn);
     notifyListeners();
   }
 
