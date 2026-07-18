@@ -1,6 +1,7 @@
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../services/call_api.dart';
+import 'android_screen_share.dart';
 import 'call_audio.dart';
 
 typedef SignalSender = void Function(Map<String, dynamic> msg);
@@ -44,11 +45,15 @@ class PeerSession {
 
     pc.onTrack = (event) async {
       try {
+        event.track.enabled = true;
         if (event.streams.isNotEmpty) {
           remoteStream = event.streams.first;
         } else {
           remoteStream ??= await createLocalMediaStream('remote');
-          await remoteStream!.addTrack(event.track);
+          final exists = remoteStream!.getTracks().any((t) => t.id == event.track.id);
+          if (!exists) {
+            await remoteStream!.addTrack(event.track);
+          }
         }
         final stream = remoteStream;
         if (stream != null) {
@@ -63,6 +68,7 @@ class PeerSession {
         CallAudio.ensureConfigured(video: _wantVideo);
         if (remoteStream != null) {
           CallAudio.applyRemoteStream(remoteStream!);
+          onRemoteStream?.call(remoteStream!);
         }
       }
       if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
@@ -95,21 +101,49 @@ class PeerSession {
     };
   }
 
+  Future<MediaStream> _openCameraMic({required bool video}) async {
+    if (!video) {
+      return navigator.mediaDevices.getUserMedia({
+        'audio': true,
+        'video': false,
+      });
+    }
+
+    // Prefer Android-friendly mandatory constraints; fall back to plain video:true.
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        'audio': true,
+        'video': {
+          'facingMode': 'user',
+          'mandatory': {
+            'minWidth': '640',
+            'minHeight': '480',
+            'minFrameRate': '15',
+          },
+          'optional': [],
+        },
+      });
+    } catch (_) {
+      return navigator.mediaDevices.getUserMedia({
+        'audio': true,
+        'video': true,
+      });
+    }
+  }
+
   Future<MediaStream> getLocal({required bool video}) async {
     if (localStream != null) return localStream!;
     await CallAudio.ensureConfigured(video: video);
-    final stream = await navigator.mediaDevices.getUserMedia({
-      'audio': true,
-      'video': video
-          ? {
-              'facingMode': 'user',
-              'width': 1280,
-              'height': 720,
-            }
-          : false,
-    });
+    final stream = await _openCameraMic(video: video);
     for (final track in stream.getAudioTracks()) {
       track.enabled = true;
+    }
+    for (final track in stream.getVideoTracks()) {
+      track.enabled = true;
+    }
+    if (video && stream.getVideoTracks().isEmpty) {
+      stream.getTracks().forEach((t) => t.stop());
+      throw Exception('Camera unavailable');
     }
     localStream = stream;
     onLocalStream?.call(stream);
@@ -164,7 +198,10 @@ class PeerSession {
       await pc.addCandidate(c);
     }
     _iceBuf.clear();
-    final answer = await pc.createAnswer();
+    final answer = await pc.createAnswer({
+      'offerToReceiveAudio': true,
+      'offerToReceiveVideo': video,
+    });
     await pc.setLocalDescription(answer);
     sendSignal({
       'type': 'answer',
@@ -204,10 +241,12 @@ class PeerSession {
   }
 
   Future<void> setCamera(bool on) async {
+    if (_screenStream != null) return;
     localStream?.getVideoTracks().forEach((t) => t.enabled = on);
   }
 
   Future<void> switchCamera() async {
+    if (_screenStream != null) return;
     final tracks = localStream?.getVideoTracks() ?? [];
     if (tracks.isEmpty) return;
     await Helper.switchCamera(tracks.first);
@@ -219,12 +258,20 @@ class PeerSession {
   }) async {
     final pc = _pc;
     if (pc == null) return;
+
+    await AndroidScreenShare.prepare();
+
     final display = await navigator.mediaDevices.getDisplayMedia({
-      'video': true,
+      'video': {
+        'mediaSource': 'screen',
+        'mandatory': {'minFrameRate': 15},
+      },
       'audio': false,
     });
     _screenStream = display;
     final screenTrack = display.getVideoTracks().first;
+    screenTrack.enabled = true;
+
     final senders = await pc.getSenders();
     RTCRtpSender? sender;
     for (final s in senders) {
@@ -233,8 +280,21 @@ class PeerSession {
         break;
       }
     }
-    if (sender == null) throw Exception('no video sender');
-    await sender.replaceTrack(screenTrack);
+    if (sender != null) {
+      await sender.replaceTrack(screenTrack);
+    } else {
+      await pc.addTrack(screenTrack, display);
+      final offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      sendSignal({
+        'type': 'offer',
+        'callId': callId,
+        'to': remoteUserId,
+        'payload': {'sdp': offer.sdp},
+      });
+    }
+
+    onLocalStream?.call(display);
     screenTrack.onEnded = () {
       stopScreenShare();
     };
@@ -256,6 +316,10 @@ class PeerSession {
     }
     _screenStream?.getTracks().forEach((t) => t.stop());
     _screenStream = null;
+    await AndroidScreenShare.stop();
+    if (localStream != null) {
+      onLocalStream?.call(localStream!);
+    }
   }
 
   Future<void> dispose({bool stopMedia = true}) async {
@@ -274,6 +338,7 @@ class PeerSession {
       _screenStream = null;
       remoteStream = null;
     }
+    await AndroidScreenShare.stop();
     await CallAudio.reset();
   }
 }

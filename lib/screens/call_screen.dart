@@ -57,10 +57,21 @@ class CallScreen extends StatelessWidget {
           children: [
             if (video)
               Positioned.fill(
-                child: RTCVideoView(
-                  call.remoteRenderer,
-                  objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
-                ),
+                child: call.remoteRenderer.srcObject != null
+                    ? RTCVideoView(
+                        call.remoteRenderer,
+                        key: ValueKey(call.remoteRenderer.srcObject?.id),
+                        objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+                      )
+                    : const ColoredBox(
+                        color: Color(0xFF0C0A0B),
+                        child: Center(
+                          child: Text(
+                            'Waiting for video…',
+                            style: TextStyle(color: Colors.white54),
+                          ),
+                        ),
+                      ),
               )
             else
               Positioned.fill(
@@ -100,7 +111,7 @@ class CallScreen extends StatelessWidget {
                   ),
                 ),
               ),
-            if (video)
+            if (video && call.localRenderer.srcObject != null)
               Positioned(
                 right: 16,
                 bottom: 140,
@@ -111,6 +122,7 @@ class CallScreen extends StatelessWidget {
                     height: 140,
                     child: RTCVideoView(
                       call.localRenderer,
+                      key: ValueKey('local-${call.localRenderer.srcObject?.id}-${call.screenShare}'),
                       mirror: !call.screenShare,
                       objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
                     ),

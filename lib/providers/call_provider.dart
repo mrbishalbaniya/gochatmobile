@@ -23,11 +23,14 @@ class CallProvider extends ChangeNotifier {
       callApi: callApi,
       sendSignal: (msg) => callSocket.send(msg),
     );
-    peer.onLocalStream = (s) {
+    peer.onLocalStream = (s) async {
+      // Force texture refresh — Android often stays black on first assign.
+      localRenderer.srcObject = null;
       localRenderer.srcObject = s;
       notifyListeners();
     };
-    peer.onRemoteStream = (s) {
+    peer.onRemoteStream = (s) async {
+      remoteRenderer.srcObject = null;
       remoteRenderer.srcObject = s;
       CallAudio.applyRemoteStream(s);
       notifyListeners();
@@ -241,6 +244,7 @@ class CallProvider extends ChangeNotifier {
       }
       notifyListeners();
     } catch (e) {
+      screenShare = false;
       error = e.toString().replaceFirst('Exception: ', '');
       notifyListeners();
     }
