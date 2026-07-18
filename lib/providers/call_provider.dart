@@ -102,11 +102,29 @@ class CallProvider extends ChangeNotifier {
       );
       call = view;
       remoteUserId = view.otherUserId(me);
-      cameraOn = callType == 'video';
-      phase = CallPhase.outgoing;
+      cameraOn = callType == 'video' || view.call.callType == 'video';
       _offerSent = false;
       notifyListeners();
       callSocket.send({'type': 'join-call', 'callId': view.call.id});
+
+      // Other user already called us — we accepted their call via StartCall.
+      if (view.joinedExisting ||
+          (view.call.initiatorId != me &&
+              (view.call.status == 'active' || view.call.status == 'connecting'))) {
+        phase = CallPhase.connecting;
+        notifyListeners();
+        if (remoteUserId != null) {
+          await peer.attachLocal(
+            video: view.call.callType == 'video',
+            callId: view.call.id,
+            remoteUserId: remoteUserId!,
+          );
+        }
+        return;
+      }
+
+      phase = CallPhase.outgoing;
+      notifyListeners();
       if (remoteUserId != null) {
         await peer.attachLocal(
           video: callType == 'video',
@@ -258,6 +276,23 @@ class CallProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _switchToIncomingAndAccept(CallView view, String oldCallId) async {
+    try {
+      await callApi.end(oldCallId);
+    } catch (_) {}
+    callSocket.send({'type': 'call-end', 'callId': oldCallId});
+    await peer.dispose();
+    final me = meIdGetter();
+    if (me == null) return;
+    call = view;
+    remoteUserId = view.otherUserId(me);
+    cameraOn = view.call.callType == 'video';
+    phase = CallPhase.incoming;
+    _offerSent = false;
+    notifyListeners();
+    await acceptCall();
+  }
+
   void _onEvent(Map<String, dynamic> evt) {
     final me = meIdGetter();
     if (me == null) return;
@@ -277,6 +312,23 @@ class CallProvider extends ChangeNotifier {
         callSocket.send({'type': 'join-call', 'callId': view.call.id});
         return;
       }
+
+      final samePeer = remoteUserId != null && view.otherUserId(me) == remoteUserId;
+
+      // Mutual dial: we're calling them and they called us.
+      if (phase == CallPhase.outgoing && samePeer) {
+        final mine = call;
+        if (mine != null && view.call.id != mine.call.id) {
+          final keepIncoming = view.call.id.compareTo(mine.call.id) < 0;
+          if (keepIncoming) {
+            _switchToIncomingAndAccept(view, mine.call.id);
+          } else {
+            callApi.reject(view.call.id).then((_) {}, onError: (_) {});
+          }
+        }
+        return;
+      }
+
       if (phase == CallPhase.idle) {
         call = view;
         remoteUserId = view.otherUserId(me);

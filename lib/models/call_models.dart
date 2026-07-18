@@ -50,10 +50,11 @@ class CallParticipant {
 }
 
 class CallView {
-  CallView({required this.call, this.participants = const []});
+  CallView({required this.call, this.participants = const [], this.joinedExisting = false});
 
   final CallInfo call;
   final List<CallParticipant> participants;
+  final bool joinedExisting;
 
   factory CallView.fromJson(Map<String, dynamic> j) => CallView(
         call: CallInfo.fromJson(j['call'] as Map<String, dynamic>),
@@ -61,6 +62,7 @@ class CallView {
                 ?.map((e) => CallParticipant.fromJson(e as Map<String, dynamic>))
                 .toList() ??
             const [],
+        joinedExisting: j['joinedExisting'] as bool? ?? false,
       );
 
   String? otherUserId(String me) {
