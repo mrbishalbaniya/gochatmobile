@@ -19,10 +19,30 @@ class CallOverlay extends StatelessWidget {
       return const Positioned(
         right: 12,
         top: 72,
-        child: _MinimizedCallBubble(),
+        child: Material(
+          type: MaterialType.transparency,
+          child: _MinimizedCallBubble(),
+        ),
       );
     }
-    return const Positioned.fill(child: CallScreen());
+    // Nested Navigator supplies Overlay (tooltips) + route context (sheets)
+    // because CallOverlay is mounted outside MaterialApp's navigator in [PulseApp].
+    return const Positioned.fill(
+      child: _CallNavigatorHost(),
+    );
+  }
+}
+
+class _CallNavigatorHost extends StatelessWidget {
+  const _CallNavigatorHost();
+
+  @override
+  Widget build(BuildContext context) {
+    return Navigator(
+      onGenerateRoute: (_) => MaterialPageRoute<void>(
+        builder: (_) => const CallScreen(),
+      ),
+    );
   }
 }
 

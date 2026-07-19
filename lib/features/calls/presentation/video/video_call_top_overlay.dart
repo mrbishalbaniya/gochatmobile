@@ -87,7 +87,14 @@ class VideoCallTopOverlay extends StatelessWidget {
                             const SizedBox(height: 2),
                             Row(
                               children: [
-                                Text(status, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                                Flexible(
+                                  child: Text(
+                                    status,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                                  ),
+                                ),
                                 const SizedBox(width: 8),
                                 _QualityChip(quality: quality),
                                 if (encrypted) ...[
@@ -111,16 +118,19 @@ class VideoCallTopOverlay extends StatelessWidget {
                       ),
                       IconButton(
                         tooltip: 'Participants',
+                        visualDensity: VisualDensity.compact,
                         onPressed: onParticipants,
                         icon: const Icon(Icons.groups_rounded, color: Colors.white70),
                       ),
                       IconButton(
                         tooltip: 'Picture in picture',
+                        visualDensity: VisualDensity.compact,
                         onPressed: onMinimize,
                         icon: const Icon(Icons.picture_in_picture_alt_rounded, color: Colors.white70),
                       ),
                       IconButton(
                         tooltip: 'More',
+                        visualDensity: VisualDensity.compact,
                         onPressed: onMore,
                         icon: const Icon(Icons.more_horiz_rounded, color: Colors.white70),
                       ),

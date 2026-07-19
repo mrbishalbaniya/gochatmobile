@@ -50,11 +50,12 @@ class PulseApp extends StatelessWidget {
           data: scaled,
           child: AppLockGate(
             child: Stack(
-              children: [
-                child ?? const SizedBox.shrink(),
-                const CallOverlay(),
-              ],
-            ),
+        fit: StackFit.expand,
+        children: [
+          child ?? const SizedBox.shrink(),
+          const CallOverlay(),
+        ],
+      ),
           ),
         );
       },
