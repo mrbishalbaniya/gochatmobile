@@ -1,3 +1,5 @@
+export '../features/calls/domain/call_lifecycle.dart';
+
 class CallInfo {
   CallInfo({
     required this.id,
@@ -32,6 +34,7 @@ class CallParticipant {
     this.muted = false,
     this.cameraOn = false,
     this.screenShare = false,
+    this.raisedHand = false,
   });
 
   final String userId;
@@ -39,6 +42,7 @@ class CallParticipant {
   final bool muted;
   final bool cameraOn;
   final bool screenShare;
+  final bool raisedHand;
 
   factory CallParticipant.fromJson(Map<String, dynamic> j) => CallParticipant(
         userId: (j['userId'] as String?) ?? '',
@@ -46,6 +50,23 @@ class CallParticipant {
         muted: j['muted'] as bool? ?? false,
         cameraOn: j['cameraOn'] as bool? ?? false,
         screenShare: j['screenShare'] as bool? ?? false,
+        raisedHand: j['raisedHand'] as bool? ?? false,
+      );
+
+  CallParticipant copyWith({
+    String? status,
+    bool? muted,
+    bool? cameraOn,
+    bool? screenShare,
+    bool? raisedHand,
+  }) =>
+      CallParticipant(
+        userId: userId,
+        status: status ?? this.status,
+        muted: muted ?? this.muted,
+        cameraOn: cameraOn ?? this.cameraOn,
+        screenShare: screenShare ?? this.screenShare,
+        raisedHand: raisedHand ?? this.raisedHand,
       );
 }
 
@@ -72,7 +93,13 @@ class CallView {
     return null;
   }
 
+  List<String> otherUserIds(String me) =>
+      participants.where((p) => p.userId != me).map((p) => p.userId).toList();
+
   bool amInvited(String me) => participants.any((p) => p.userId == me);
+
+  int get activeParticipantCount =>
+      participants.where((p) => p.status == 'joined' || p.status == 'active' || p.status == 'connected').length;
 }
 
 class IceServer {
@@ -97,5 +124,3 @@ class IceServer {
         if (credential != null) 'credential': credential,
       };
 }
-
-enum CallPhase { idle, outgoing, incoming, connecting, active, ended }

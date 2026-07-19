@@ -1,5 +1,6 @@
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
+import '../features/calls/domain/call_lifecycle.dart';
 import '../services/call_api.dart';
 import 'android_screen_share.dart';
 import 'call_audio.dart';
@@ -26,8 +27,11 @@ class PeerSession {
 
   void Function(MediaStream stream)? onLocalStream;
   void Function(MediaStream stream)? onRemoteStream;
+  void Function(RTCPeerConnectionState state)? onConnectionState;
+  void Function(RTCIceConnectionState state)? onIceConnectionState;
 
   bool get isLive => _pc != null && _pc!.signalingState != RTCSignalingState.RTCSignalingStateClosed;
+  RTCPeerConnectionState? get connectionState => _pc?.connectionState;
 
   Future<RTCPeerConnection> ensurePc({required bool video}) async {
     _wantVideo = video;
@@ -41,6 +45,7 @@ class PeerSession {
     final pc = await createPeerConnection({
       'iceServers': ice.map((s) => s.toMap()).toList(),
       'sdpSemantics': 'unified-plan',
+      'iceCandidatePoolSize': 10,
     });
 
     pc.onTrack = (event) async {
@@ -64,6 +69,7 @@ class PeerSession {
     };
 
     pc.onConnectionState = (state) {
+      onConnectionState?.call(state);
       if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
         CallAudio.ensureConfigured(video: _wantVideo);
         if (remoteStream != null) {
@@ -73,8 +79,17 @@ class PeerSession {
       }
       if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
           state == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
-        if (_pc == pc) _pc = null;
+        if (_pc == pc) {
+          // Keep reference for ICE restart attempts unless closed.
+          if (state == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
+            _pc = null;
+          }
+        }
       }
+    };
+
+    pc.onIceConnectionState = (state) {
+      onIceConnectionState?.call(state);
     };
 
     if (session != _session) {
@@ -102,9 +117,15 @@ class PeerSession {
   }
 
   Future<MediaStream> _openCameraMic({required bool video}) async {
+    final audio = {
+      'echoCancellation': true,
+      'noiseSuppression': true,
+      'autoGainControl': true,
+    };
+
     if (!video) {
       return navigator.mediaDevices.getUserMedia({
-        'audio': true,
+        'audio': audio,
         'video': false,
       });
     }
@@ -112,7 +133,7 @@ class PeerSession {
     // Prefer Android-friendly mandatory constraints; fall back to plain video:true.
     try {
       return await navigator.mediaDevices.getUserMedia({
-        'audio': true,
+        'audio': audio,
         'video': {
           'facingMode': 'user',
           'mandatory': {
@@ -125,7 +146,7 @@ class PeerSession {
       });
     } catch (_) {
       return navigator.mediaDevices.getUserMedia({
-        'audio': true,
+        'audio': audio,
         'video': true,
       });
     }
@@ -250,6 +271,145 @@ class PeerSession {
     final tracks = localStream?.getVideoTracks() ?? [];
     if (tracks.isEmpty) return;
     await Helper.switchCamera(tracks.first);
+  }
+
+  /// Restart ICE after network failure while keeping the same peer connection.
+  Future<void> restartIce({
+    required String callId,
+    required String remoteUserId,
+    required bool video,
+  }) async {
+    final pc = _pc;
+    if (pc == null) {
+      await createOffer(callId: callId, remoteUserId: remoteUserId, video: video);
+      return;
+    }
+    try {
+      final offer = await pc.createOffer({
+        'iceRestart': true,
+        'offerToReceiveAudio': true,
+        'offerToReceiveVideo': video || _wantVideo,
+      });
+      await pc.setLocalDescription(offer);
+      sendSignal({
+        'type': 'offer',
+        'callId': callId,
+        'to': remoteUserId,
+        'payload': {'sdp': offer.sdp},
+      });
+    } catch (_) {
+      await createOffer(callId: callId, remoteUserId: remoteUserId, video: video || _wantVideo);
+    }
+  }
+
+  /// Upgrade an audio call to video mid-session (renegotiate).
+  Future<void> upgradeToVideo({
+    required String callId,
+    required String remoteUserId,
+  }) async {
+    _wantVideo = true;
+    final pc = await ensurePc(video: true);
+    bindIce(callId: callId, remoteUserId: remoteUserId);
+
+    MediaStream cam;
+    try {
+      cam = await navigator.mediaDevices.getUserMedia({
+        'audio': false,
+        'video': {
+          'facingMode': 'user',
+          'mandatory': {'minWidth': '640', 'minHeight': '480', 'minFrameRate': '15'},
+        },
+      });
+    } catch (_) {
+      cam = await navigator.mediaDevices.getUserMedia({'audio': false, 'video': true});
+    }
+
+    final vTrack = cam.getVideoTracks().isEmpty ? null : cam.getVideoTracks().first;
+    if (vTrack == null) throw Exception('Camera unavailable');
+
+    if (localStream != null) {
+      await localStream!.addTrack(vTrack);
+    } else {
+      localStream = cam;
+    }
+    onLocalStream?.call(localStream!);
+
+    final senders = await pc.getSenders();
+    final hasVideo = senders.any((s) => s.track?.kind == 'video');
+    if (!hasVideo) {
+      await pc.addTrack(vTrack, localStream!);
+    } else {
+      for (final s in senders) {
+        if (s.track?.kind == 'video') {
+          await s.replaceTrack(vTrack);
+          break;
+        }
+      }
+    }
+
+    final offer = await pc.createOffer({
+      'offerToReceiveAudio': true,
+      'offerToReceiveVideo': true,
+    });
+    await pc.setLocalDescription(offer);
+    sendSignal({
+      'type': 'offer',
+      'callId': callId,
+      'to': remoteUserId,
+      'payload': {'sdp': offer.sdp},
+    });
+  }
+
+  /// Drop video tracks while keeping audio (voice mode).
+  Future<void> downgradeToAudio() async {
+    _wantVideo = false;
+    localStream?.getVideoTracks().forEach((t) {
+      t.enabled = false;
+      t.stop();
+    });
+    final pc = _pc;
+    if (pc != null) {
+      final senders = await pc.getSenders();
+      for (final s in senders) {
+        if (s.track?.kind == 'video') {
+          await s.replaceTrack(null);
+        }
+      }
+    }
+    if (localStream != null) onLocalStream?.call(localStream!);
+  }
+
+  Future<CallQualitySnapshot?> collectStats() async {
+    final pc = _pc;
+    if (pc == null) return null;
+    try {
+      final stats = await pc.getStats();
+      int latency = 0;
+      double loss = 0;
+      int bandwidth = 0;
+      for (final report in stats) {
+        final values = report.values;
+        if (values['currentRoundTripTime'] != null) {
+          latency = ((values['currentRoundTripTime'] as num) * 1000).round();
+        }
+        if (values['packetsLost'] != null && values['packetsReceived'] != null) {
+          final lost = (values['packetsLost'] as num).toDouble();
+          final recv = (values['packetsReceived'] as num).toDouble();
+          if (recv + lost > 0) loss = lost / (recv + lost);
+        }
+        if (values['bytesReceived'] != null) {
+          bandwidth = ((values['bytesReceived'] as num) / 128).round();
+        }
+      }
+      return CallQualitySnapshot(
+        latencyMs: latency,
+        packetLoss: loss,
+        bandwidthKbps: bandwidth,
+        quality: CallQualitySnapshot.classify(latencyMs: latency, packetLoss: loss),
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> startScreenShare({

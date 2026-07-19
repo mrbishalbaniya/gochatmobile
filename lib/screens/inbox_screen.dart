@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../features/groups/presentation/screens/create_group_screen.dart';
 import '../models/models.dart';
 import '../providers/auth_provider.dart';
 import '../providers/chat_provider.dart';
 import '../theme/pulse_theme.dart';
 import '../widgets/common.dart';
+import 'call_screen.dart';
 import 'chat_screen.dart';
 import 'settings_screen.dart';
 
@@ -81,6 +83,11 @@ class _InboxScreenState extends State<InboxScreen> {
                             fontWeight: FontWeight.w600,
                           ),
                     ),
+                  ),
+                  IconButton(
+                    tooltip: 'Call history',
+                    onPressed: () => openCallHistory(context),
+                    icon: const Icon(Icons.history_rounded),
                   ),
                   IconButton(
                     tooltip: 'Settings',
@@ -185,16 +192,20 @@ class _InboxScreenState extends State<InboxScreen> {
                     ),
                   const SizedBox(height: 8),
                   TextButton(
-                    onPressed: () async {
-                      await chat.createGroup();
-                      if (chat.activeId != null && mounted) await _openChat(chat.activeId!);
+                    onPressed: () {
+                      final chat = context.read<ChatProvider>();
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const CreateGroupScreen()),
+                      ).then((_) {
+                        if (mounted) chat.loadConversations();
+                      });
                     },
                     style: TextButton.styleFrom(
                       foregroundColor: PulseColors.primary,
                       backgroundColor: PulseColors.primary.withValues(alpha: 0.12),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                    child: const Text('Create group'),
+                    child: const Text('New group / channel'),
                   ),
                 ],
               ),
@@ -274,6 +285,17 @@ class _InboxScreenState extends State<InboxScreen> {
                                                       ),
                                                     ),
                                                   ),
+                                                  if (item.conversation.type != 'direct')
+                                                    Padding(
+                                                      padding: const EdgeInsets.only(right: 6),
+                                                      child: Icon(
+                                                        item.conversation.type == 'broadcast'
+                                                            ? Icons.campaign_outlined
+                                                            : Icons.groups_outlined,
+                                                        size: 14,
+                                                        color: PulseColors.onSurfaceVariant,
+                                                      ),
+                                                    ),
                                                   Text(
                                                     _rel(item.conversation.lastMessageAt),
                                                     style: const TextStyle(

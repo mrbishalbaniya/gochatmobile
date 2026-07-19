@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../config/env.dart';
+import '../features/calls/domain/call_history.dart';
 import '../models/call_models.dart';
 import '../models/models.dart';
 import 'token_store.dart';
@@ -138,6 +139,7 @@ class CallApi {
     bool? muted,
     bool? cameraOn,
     bool? screenShare,
+    bool? raisedHand,
   }) =>
       _request(
         '/calls/$id/media',
@@ -146,7 +148,30 @@ class CallApi {
           'muted': ?muted,
           'cameraOn': ?cameraOn,
           'screenShare': ?screenShare,
+          'raisedHand': ?raisedHand,
         },
         parse: (_) => null,
       );
+
+  Future<void> reportQuality(String id, Map<String, dynamic> report) =>
+      _request('/calls/$id/quality', method: 'POST', body: report, parse: (_) => null);
+
+  Future<void> invite(String id, List<String> userIds) =>
+      _request('/calls/$id/invite', method: 'POST', body: {'userIds': userIds}, parse: (_) => null);
+
+  Future<List<CallRecord>> history() async {
+    final env = await _request<List<CallRecord>>(
+      '/calls',
+      parse: (d) => (d as List).map((e) => CallRecord.fromJson(e as Map<String, dynamic>)).toList(),
+    );
+    return env.data ?? const [];
+  }
+
+  Future<List<MissedCallRecord>> missed() async {
+    final env = await _request<List<MissedCallRecord>>(
+      '/calls/missed',
+      parse: (d) => (d as List).map((e) => MissedCallRecord.fromJson(e as Map<String, dynamic>)).toList(),
+    );
+    return env.data ?? const [];
+  }
 }

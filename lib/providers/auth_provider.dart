@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import '../features/security/application/session_security.dart';
+import '../features/security/domain/security_event.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
 import '../services/call_socket.dart';
@@ -7,12 +9,21 @@ import '../services/chat_socket.dart';
 import '../services/token_store.dart';
 
 class AuthProvider extends ChangeNotifier {
-  AuthProvider(this.api, this.tokens, this.socket, this.callSocket);
+  AuthProvider(
+    this.api,
+    this.tokens,
+    this.socket,
+    this.callSocket, {
+    this.sessionSecurity,
+    this.audit,
+  });
 
   final ApiClient api;
   final TokenStore tokens;
   final ChatSocket socket;
   final CallSocket callSocket;
+  final SessionSecurity? sessionSecurity;
+  final SecurityAuditLog? audit;
 
   User? user;
   bool loading = true;
@@ -29,6 +40,7 @@ class AuthProvider extends ChangeNotifier {
         user = await api.me();
         await Future.wait([socket.connect(), callSocket.connect()]);
         unawaitedPresence();
+        await sessionSecurity?.ensureCryptoReady();
       }
     } catch (_) {
       await tokens.clear();
@@ -51,6 +63,8 @@ class AuthProvider extends ChangeNotifier {
       user = auth.user;
       await Future.wait([socket.connect(), callSocket.connect()]);
       unawaitedPresence();
+      await sessionSecurity?.ensureCryptoReady();
+      await audit?.record(SecurityEventType.login);
       notifyListeners();
     } catch (e) {
       error = e.toString().replaceFirst('Exception: ', '');
@@ -77,6 +91,8 @@ class AuthProvider extends ChangeNotifier {
       user = auth.user;
       await Future.wait([socket.connect(), callSocket.connect()]);
       unawaitedPresence();
+      await sessionSecurity?.ensureCryptoReady();
+      await audit?.record(SecurityEventType.login, detail: 'register');
       notifyListeners();
     } catch (e) {
       error = e.toString().replaceFirst('Exception: ', '');
@@ -85,12 +101,19 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> applyUser(User next) async {
+    user = next;
+    notifyListeners();
+  }
+
   Future<void> logout() async {
     await Future.wait([
       socket.disconnect(reconnect: false),
       callSocket.disconnect(reconnect: false),
     ]);
     await api.logout();
+    await sessionSecurity?.onLogout();
+    await audit?.record(SecurityEventType.logout);
     user = null;
     notifyListeners();
   }

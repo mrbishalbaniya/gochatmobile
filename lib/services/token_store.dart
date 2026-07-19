@@ -1,23 +1,22 @@
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../features/security/data/secure_vault.dart';
 
 class TokenStore {
-  TokenStore({FlutterSecureStorage? storage})
-      : _storage = storage ?? const FlutterSecureStorage();
+  TokenStore({SecureVault? vault}) : _vault = vault ?? SecureVault();
 
-  final FlutterSecureStorage _storage;
+  final SecureVault _vault;
   static const _access = 'pulse_access';
   static const _refresh = 'pulse_refresh';
 
-  Future<String?> getAccess() => _storage.read(key: _access);
-  Future<String?> getRefresh() => _storage.read(key: _refresh);
+  Future<String?> getAccess() => _vault.read(_access);
+  Future<String?> getRefresh() => _vault.read(_refresh);
 
   Future<void> setTokens(String access, String refresh) async {
-    await _storage.write(key: _access, value: access);
-    await _storage.write(key: _refresh, value: refresh);
+    await _vault.write(_access, access);
+    await _vault.write(_refresh, refresh);
   }
 
   Future<void> clear() async {
-    await _storage.delete(key: _access);
-    await _storage.delete(key: _refresh);
+    await _vault.delete(_access);
+    await _vault.delete(_refresh);
   }
 }

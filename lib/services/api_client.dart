@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
@@ -7,10 +8,10 @@ import '../models/models.dart';
 import 'token_store.dart';
 
 class ApiClient {
-  ApiClient(this._tokens);
+  ApiClient(this._tokens, {http.Client? httpClient}) : _http = httpClient ?? http.Client();
 
   final TokenStore _tokens;
-  final http.Client _http = http.Client();
+  final http.Client _http;
 
   Uri _uri(String path, [Map<String, String>? query]) {
     final base = Env.apiBaseUrl.replaceAll(RegExp(r'/$'), '');
@@ -133,6 +134,24 @@ class ApiClient {
     return env.data!;
   }
 
+  Future<User> updateProfile({
+    String? displayName,
+    String? bio,
+    String? avatarUrl,
+  }) async {
+    final env = await request<User>(
+      '/me',
+      method: 'PATCH',
+      body: {
+        'displayName': ?displayName,
+        'bio': ?bio,
+        'avatarUrl': ?avatarUrl,
+      },
+      parse: (d) => User.fromJson(d as Map<String, dynamic>),
+    );
+    return env.data!;
+  }
+
   Future<List<User>> searchUsers(String q) async {
     final env = await request<List<User>>(
       '/users/search',
@@ -154,7 +173,9 @@ class ApiClient {
   Future<ConversationView> createConversation({
     required String type,
     String? title,
+    String? description,
     List<String>? memberIds,
+    bool isTemporary = false,
   }) async {
     final env = await request<ConversationView>(
       '/conversations',
@@ -162,12 +183,24 @@ class ApiClient {
       body: {
         'type': type,
         'title': ?title,
+        'description': ?description,
         'memberIds': ?memberIds,
+        'isTemporary': isTemporary,
       },
       parse: (d) => ConversationView.fromJson(d as Map<String, dynamic>),
     );
     return env.data!;
   }
+
+  Future<void> addMembers(String conversationId, List<String> memberIds) => request(
+        '/conversations/$conversationId/members',
+        method: 'POST',
+        body: {'memberIds': memberIds},
+        parse: (_) => null,
+      );
+
+  Future<void> pinConversation(String id, bool value) =>
+      request('/conversations/$id/pin', method: 'POST', query: {'value': '$value'}, parse: (_) => null);
 
   Future<ConversationView> getConversation(String id) async {
     final env = await request<ConversationView>(
@@ -215,6 +248,39 @@ class ApiClient {
   Future<void> mute(String id, bool value) =>
       request('/conversations/$id/mute', method: 'POST', query: {'value': '$value'}, parse: (_) => null);
 
+  Future<void> registerDevice({required String token, required String platform}) => request(
+        '/devices',
+        method: 'POST',
+        body: {'token': token, 'platform': platform},
+        parse: (_) => null,
+      );
+
+  Future<Map<String, dynamic>> getChatSettings() async {
+    final env = await request<Map<String, dynamic>>(
+      '/settings',
+      parse: (d) => d as Map<String, dynamic>,
+    );
+    return env.data ?? const {};
+  }
+
+  Future<void> updateChatSettings({
+    bool? notificationEnabled,
+    bool? soundEnabled,
+    bool? readReceiptsEnabled,
+    bool? lastSeenVisible,
+  }) =>
+      request(
+        '/settings',
+        method: 'PATCH',
+        body: {
+          'notificationEnabled': ?notificationEnabled,
+          'soundEnabled': ?soundEnabled,
+          'readReceiptsEnabled': ?readReceiptsEnabled,
+          'lastSeenVisible': ?lastSeenVisible,
+        },
+        parse: (_) => null,
+      );
+
   Future<void> clearHistory(String id) =>
       request('/conversations/$id/clear', method: 'POST', parse: (_) => null);
 
@@ -228,10 +294,159 @@ class ApiClient {
   Future<void> presence(String status) =>
       request('/presence', method: 'POST', body: {'status': status}, parse: (_) => null);
 
-  Future<void> typing(String conversationId, bool isTyping) => request(
+  Future<void> typing(String conversationId, bool isTyping, {bool isRecording = false}) => request(
         '/conversations/$conversationId/typing',
         method: 'POST',
-        body: {'isTyping': isTyping, 'isRecording': false},
+        body: {'isTyping': isTyping, 'isRecording': isRecording},
         parse: (_) => null,
       );
+
+  Future<void> pinMessage(String conversationId, String messageId, bool value) => request(
+        '/conversations/$conversationId/messages/$messageId/pin',
+        method: 'POST',
+        query: {'value': '$value'},
+        parse: (_) => null,
+      );
+
+  Future<List<String>> listPinnedIds(String conversationId) async {
+    final env = await request<List<dynamic>>(
+      '/conversations/$conversationId/pins',
+      parse: (d) => d as List<dynamic>,
+    );
+    final raw = env.data ?? const [];
+    return raw.map((e) {
+      if (e is Map<String, dynamic>) {
+        return (e['messageId'] as String?) ?? (e['id'] as String?) ?? '';
+      }
+      return '';
+    }).where((id) => id.isNotEmpty).toList();
+  }
+
+  Future<void> starMessage(String messageId, bool value) => request(
+        '/messages/$messageId/star',
+        method: 'POST',
+        query: {'value': '$value'},
+        parse: (_) => null,
+      );
+
+  Future<List<MessageView>> forwardMessages({
+    required String targetConversationId,
+    required List<String> messageIds,
+  }) async {
+    final env = await request<List<MessageView>>(
+      '/messages/forward',
+      method: 'POST',
+      body: {
+        'targetConversationId': targetConversationId,
+        'messageIds': messageIds,
+      },
+      parse: (d) => (d as List).map((e) => MessageView.fromJson(e as Map<String, dynamic>)).toList(),
+    );
+    return env.data ?? [];
+  }
+
+  Future<void> markDelivered(String conversationId, List<String> messageIds) => request(
+        '/conversations/$conversationId/receipts',
+        method: 'POST',
+        body: {'messageIds': messageIds, 'status': 'delivered'},
+        parse: (_) => null,
+      );
+
+  Future<String?> getDraft(String conversationId) async {
+    final env = await request<Map<String, dynamic>>(
+      '/conversations/$conversationId/draft',
+      parse: (d) => d as Map<String, dynamic>,
+    );
+    return env.data?['body'] as String?;
+  }
+
+  Future<void> saveDraft(String conversationId, String body) => request(
+        '/conversations/$conversationId/draft',
+        method: 'PUT',
+        body: {'body': body},
+        parse: (_) => null,
+      );
+
+  Future<void> reactMessage(String messageId, String emoji, {bool remove = false}) => request(
+        '/messages/$messageId/react',
+        method: 'POST',
+        query: {'remove': '$remove'},
+        body: {'emoji': emoji},
+        parse: (_) => null,
+      );
+
+  Future<MessageView> editMessage(String messageId, String body) async {
+    final env = await request<MessageView>(
+      '/messages/$messageId',
+      method: 'PATCH',
+      body: {'body': body},
+      parse: (d) => MessageView.fromJson(d as Map<String, dynamic>),
+    );
+    return env.data!;
+  }
+
+  Future<void> deleteMessage(String messageId, {bool forEveryone = false}) => request(
+        '/messages/$messageId',
+        method: 'DELETE',
+        query: {'forEveryone': '$forEveryone'},
+        parse: (_) => null,
+      );
+
+  Future<void> blockUser(String userId, {String? reason}) => request(
+        '/block',
+        method: 'POST',
+        body: {'userId': userId, 'reason': ?reason},
+        parse: (_) => null,
+      );
+
+  /// Multipart upload for images / docs / voice notes.
+  Future<MessageView> uploadAttachment(
+    String conversationId, {
+    required File file,
+    required String fileName,
+    String? mimeType,
+    String? body,
+    String? type,
+    int? durationMs,
+    String? waveform,
+  }) async {
+    Future<MessageView> once(bool retry) async {
+      final headers = <String, String>{};
+      final token = await _tokens.getAccess();
+      if (token != null && token.isNotEmpty) {
+        headers['Authorization'] = 'Bearer $token';
+      }
+
+      final uri = _uri('/conversations/$conversationId/upload');
+      final req = http.MultipartRequest('POST', uri);
+      req.headers.addAll(headers);
+      req.files.add(
+        await http.MultipartFile.fromPath(
+          'file',
+          file.path,
+          filename: fileName,
+        ),
+      );
+      if (body != null && body.isNotEmpty) req.fields['body'] = body;
+      if (type != null && type.isNotEmpty) req.fields['type'] = type;
+      if (durationMs != null) req.fields['durationMs'] = '$durationMs';
+      if (waveform != null && waveform.isNotEmpty) req.fields['waveform'] = waveform;
+      if (mimeType != null && mimeType.isNotEmpty) req.fields['mimeType'] = mimeType;
+
+      final streamed = await _http.send(req);
+      final res = await http.Response.fromStream(streamed);
+      if (res.statusCode == 401 && retry) {
+        final next = await _refreshAccess();
+        if (next != null) return once(false);
+      }
+      final json = jsonDecode(res.body) as Map<String, dynamic>;
+      final env = ApiEnvelope.fromJson(json, (d) => MessageView.fromJson(d as Map<String, dynamic>));
+      if (res.statusCode >= 400) {
+        throw Exception(env.error?.message ?? 'Upload failed (${res.statusCode})');
+      }
+      return env.data!;
+    }
+
+    return once(true);
+  }
 }

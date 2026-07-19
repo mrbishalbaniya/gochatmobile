@@ -126,9 +126,13 @@ class Message {
     required this.type,
     required this.body,
     this.replyToId,
+    this.forwardedFrom,
     this.clientMessageId,
     required this.status,
     this.isEdited = false,
+    this.editedAt,
+    this.isPinned = false,
+    this.deletedForEveryone = false,
     required this.createdAt,
     this.updatedAt,
   });
@@ -139,9 +143,13 @@ class Message {
   final String type;
   final String body;
   final String? replyToId;
+  final String? forwardedFrom;
   final String? clientMessageId;
   final String status;
   final bool isEdited;
+  final String? editedAt;
+  final bool isPinned;
+  final bool deletedForEveryone;
   final String createdAt;
   final String? updatedAt;
 
@@ -152,34 +160,58 @@ class Message {
         type: (j['type'] as String?) ?? 'text',
         body: (j['body'] as String?) ?? '',
         replyToId: j['replyToId'] as String?,
+        forwardedFrom: j['forwardedFrom'] as String?,
         clientMessageId: j['clientMessageId'] as String?,
         status: (j['status'] as String?) ?? 'sent',
         isEdited: j['isEdited'] as bool? ?? false,
+        editedAt: j['editedAt'] as String?,
+        isPinned: j['isPinned'] as bool? ?? false,
+        deletedForEveryone: j['deletedForEveryone'] as bool? ?? false,
         createdAt: (j['createdAt'] as String?) ?? DateTime.now().toIso8601String(),
         updatedAt: j['updatedAt'] as String?,
       );
 
-  Message copyWith({String? status, String? body}) => Message(
+  Message copyWith({
+    String? status,
+    String? body,
+    bool? isEdited,
+    String? editedAt,
+    bool? isPinned,
+    bool? deletedForEveryone,
+  }) =>
+      Message(
         id: id,
         conversationId: conversationId,
         senderId: senderId,
         type: type,
         body: body ?? this.body,
         replyToId: replyToId,
+        forwardedFrom: forwardedFrom,
         clientMessageId: clientMessageId,
         status: status ?? this.status,
-        isEdited: isEdited,
+        isEdited: isEdited ?? this.isEdited,
+        editedAt: editedAt ?? this.editedAt,
+        isPinned: isPinned ?? this.isPinned,
+        deletedForEveryone: deletedForEveryone ?? this.deletedForEveryone,
         createdAt: createdAt,
         updatedAt: updatedAt,
       );
 }
 
 class MessageView {
-  MessageView({required this.message, this.attachments = const [], this.reactions = const []});
+  MessageView({
+    required this.message,
+    this.attachments = const [],
+    this.reactions = const [],
+    this.deletedLocally = false,
+  });
 
   final Message message;
   final List<Map<String, dynamic>> attachments;
   final List<Map<String, dynamic>> reactions;
+  final bool deletedLocally;
+
+  bool get isGone => deletedLocally || message.deletedForEveryone;
 
   factory MessageView.fromJson(Map<String, dynamic> j) {
     final msg = j['message'] is Map<String, dynamic>
@@ -191,6 +223,19 @@ class MessageView {
       reactions: (j['reactions'] as List?)?.cast<Map<String, dynamic>>() ?? const [],
     );
   }
+
+  MessageView copyWith({
+    Message? message,
+    List<Map<String, dynamic>>? attachments,
+    List<Map<String, dynamic>>? reactions,
+    bool? deletedLocally,
+  }) =>
+      MessageView(
+        message: message ?? this.message,
+        attachments: attachments ?? this.attachments,
+        reactions: reactions ?? this.reactions,
+        deletedLocally: deletedLocally ?? this.deletedLocally,
+      );
 }
 
 class ConversationView {
@@ -243,7 +288,14 @@ class ConversationView {
     if (peers.isNotEmpty) {
       return peers.map((p) => p.displayName.isNotEmpty ? p.displayName : p.username).join(', ');
     }
-    return stored.isNotEmpty ? stored : 'Group';
+    switch (conversation.type) {
+      case 'broadcast':
+        return 'Broadcast';
+      case 'private':
+        return 'Private group';
+      default:
+        return stored.isNotEmpty ? stored : 'Group';
+    }
   }
 
   String? displayAvatar(String? meId) {
